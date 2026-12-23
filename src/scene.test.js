@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "./scene.js";
+import { changesBetween, travel } from "./board.js";
+import { importKey, parseRoom, randomCode, seal, unseal } from "./room.js";
 import { addPngText, parseFlowchart, readDrawing, readPngText, writeDrawing } from "./files.js";
 
 const shape = (extra) => ({
@@ -89,4 +91,43 @@ test("flowchart text becomes nodes and arrows", () => {
   assert.deepEqual(nodes.map((n) => n.level), [0, 1, 2]); // links looping back are ignored
   assert.deepEqual(edges.map((e) => [e.from, e.to, e.label]), [["A", "B", ""], ["B", "C", "yes"], ["C", "A", ""]]);
   assert.throws(() => parseFlowchart("hello"));
+});
+
+test("moving one element in the pile renumbers only that one", () => {
+  const pile = S.withOrder(["a", "b", "c"].map((id) => shape({ id })));
+  assert.deepEqual(pile.map((el) => el.z), [1, 2, 3]);
+  assert.equal(S.withOrder(pile), pile);
+  const [a, b, c] = pile;
+  for (const order of [[b, c, a], [c, a, b], [a, c, b]]) {
+    const next = S.withOrder(order);
+    assert.deepEqual([...next].sort(S.byOrder).map((el) => el.id), order.map((el) => el.id));
+    assert.equal(next.filter((el) => !pile.includes(el)).length, 1);
+  }
+  // Two people adding at once get the same number; everyone still sorts them the same way.
+  assert.deepEqual([shape({ id: "y", z: 4 }), shape({ id: "x", z: 4 })].sort(S.byOrder).map((el) => el.id), ["x", "y"]);
+});
+
+test("undo takes back only your own edit", () => {
+  const [a, b] = S.withOrder([shape({ id: "a" }), shape({ id: "b" })]);
+  const moved = { ...a, x: 50 };
+  const step = changesBetween([a, b], [moved, b]);
+  assert.deepEqual([...step.keys()], ["a"]);
+  const theirs = { ...b, x: 9 };
+  const recoloured = { ...moved, strokeColor: "#e03131" };
+  const undone = travel([recoloured, theirs], step, 0);
+  assert.deepEqual(undone, [{ ...a, strokeColor: "#e03131" }, theirs]);
+  assert.deepEqual(travel(undone, step, 1), [recoloured, theirs]);
+  assert.deepEqual(travel([theirs], step, 0), [theirs]); // removed by someone else: stays removed
+  assert.deepEqual(travel([a, b], changesBetween([a, b], [b]), 0).map((el) => el.id), ["a", "b"]);
+});
+
+test("room contents only open with the room's key", async () => {
+  const [mine, other] = await Promise.all([importKey(randomCode()), importKey(randomCode())]);
+  const sealed = await seal(mine, { label: "Привет" });
+  assert.ok(!sealed.includes("label"));
+  assert.deepEqual(await unseal(mine, sealed), { label: "Привет" });
+  await assert.rejects(unseal(other, sealed));
+  const [id, code] = [randomCode(), randomCode()];
+  assert.deepEqual({ ...parseRoom(`#room=${id},${code}`) }, { id, code });
+  assert.equal(parseRoom("#room=../x,y"), null);
 });

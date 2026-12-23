@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { Board, isMac } from "./board.js";
 import * as S from "./scene.js";
 import { download, flowchartToElements, fromLink, openFile, pickFile, toCanvas, toLink, toPng, toSvg, writeDrawing } from "./files.js";
+import { parseRoom, roomsReady } from "./room.js";
 import { Icon, LogoMark } from "./icons.jsx";
 import { LANGUAGES, setLanguage, t } from "./i18n.js";
 
@@ -28,6 +29,7 @@ const FILLABLE = ["selection", "rectangle", "diamond", "ellipse", "arrow", "line
 const TOOL_NAMES = Object.fromEntries(TOOLS.map(([id, name]) => [id, name]));
 
 const NEEDS_SERVER = "This needs an online service, which this copy doesn't have.";
+const roomError = (error) => (/permission/i.test(error.message) ? "The online database refused. Its access rules may not be set up yet." : /firebase|fetch|import/i.test(error.message) ? "Couldn't reach the online database. Try again in a moment." : error.message);
 const PLACEHOLDER = "This is a placeholder. Add your own link here.";
 
 // ---------------------------------------------------------------- actions shared by menus, shortcuts and the palette
@@ -897,7 +899,55 @@ function Help({ onClose }) {
   );
 }
 
+/** The first letters of someone's name in their colour. */
+const Avatar = ({ name, color }) => <span className="avatar" style={{ background: color }} title={name}>{[...name].slice(0, 1).join("").toUpperCase()}</span>;
+
+function People() {
+  const b = useBoard();
+  if (!b.room) return null;
+  const others = [...b.room.people.values()];
+  return (
+    <button type="button" className="people" aria-label={`${others.length + 1} in this room`} title="People in this room" onClick={() => act("share")}>
+      {others.slice(0, 4).map((p, i) => <Avatar key={i} {...p} />)}
+      {others.length > 4 && <span className="avatar more">+{others.length - 4}</span>}
+      <span className="avatar me">{t("You")}</span>
+    </button>
+  );
+}
+
+function Session({ onClose }) {
+  const b = useBoard();
+  const [copied, setCopied] = useState(false);
+  const { link, people } = b.room;
+  const copy = () => navigator.clipboard.writeText(link).then(() => setCopied(true), () => b.notify("Your browser didn't allow copying. Select the link and copy it yourself."));
+  const rename = (e) => {
+    b.setPref({ name: e.target.value.slice(0, 30) });
+    b.room.moved();
+  };
+  return (
+    <Modal width="550px" title={t("Share")} className="padded share" onClose={onClose}>
+      <h2>Live collaboration</h2>
+      <label className="share-field">Your name<input className="field" value={b.prefs.name} maxLength={30} onChange={rename} /></label>
+      <div className="share-field">
+        <label htmlFor="room-link">Link</label>
+        <div className="share-link">
+          <input id="room-link" className="field" readOnly value={link} onFocus={(e) => e.target.select()} />
+          <button type="button" className="big-button" onClick={copy}><Icon name="copy" />{copied ? "Copied" : "Copy link"}</button>
+        </div>
+      </div>
+      <div className="share-people" role="status">
+        {people.size ? [...people.values()].map((p, i) => <span key={i}><Avatar {...p} />{p.name}</span>) : "Nobody else is here yet. Send the link to invite people."}
+      </div>
+      <div className="share-text">Anyone with the link can see and change this drawing. It's encrypted before it leaves your device, so the database can't read it.</div>
+      <div className="share-or" />
+      <div className="share-text">{b.guest ? "When you leave, you get your own drawing back. The others can carry on." : "When you leave, you keep this drawing. The others can carry on in the room."}</div>
+      <button type="button" className="big-button leave" onClick={() => (onClose(), b.leaveRoom())}><Icon name="close" />Leave the room</button>
+    </Modal>
+  );
+}
+
 function Share({ onClose }) {
+  const b = useBoard();
   const [message, setMessage] = useState("");
   const [link, setLink] = useState("");
   const makeLink = async () => {
@@ -911,11 +961,17 @@ function Share({ onClose }) {
       setMessage("This drawing is too big for a link. Use Save to... and send the file instead.");
     }
   };
+  const startRoom = async () => {
+    if (!roomsReady) return setMessage("Live rooms aren't switched on yet: they need the address of an online database.");
+    setMessage("");
+    await b.enterRoom().catch((error) => setMessage(roomError(error)));
+  };
+  if (b.room) return <Session onClose={onClose} />;
   return (
     <Modal width="550px" title={t("Share")} className="padded share" onClose={onClose}>
       <h2>Live collaboration</h2>
-      <div className="share-text"><p>Invite people to collaborate on your drawing.</p>Live sessions need an online server, which this copy doesn't have.</div>
-      <button type="button" className="big-button" onClick={() => setMessage(NEEDS_SERVER)}><Icon name="play" />Start session</button>
+      <div className="share-text"><p>Invite people to collaborate on your drawing.</p>Everything is encrypted before it leaves your device, so only people with the link can see it.</div>
+      <button type="button" className="big-button" disabled={b.joining} onClick={startRoom}><Icon name="play" />{b.joining ? "Connecting..." : "Start session"}</button>
       <div className="share-or"><span>Or</span></div>
       <h2>Shareable link</h2>
       <div className="share-text">Export as a read-only link.</div>
@@ -1123,7 +1179,7 @@ function Dialogs() {
     case "palette": return <Palette onClose={onClose} />;
     case "mermaid": return <Mermaid onClose={onClose} />;
     case "embed": return <EmbedPrompt done={dialog.done} onClose={onClose} />;
-    case "reset": return <Confirm title="Clear canvas" text="This will clear the whole canvas. Are you sure?" label="Confirm" onDone={() => board.reset()} onClose={onClose} />;
+    case "reset": return <Confirm title="Clear canvas" text={board.room ? "This will clear the canvas for everyone in the room. Are you sure?" : "This will clear the whole canvas. Are you sure?"} label="Confirm" onDone={() => board.reset()} onClose={onClose} />;
     default: return null;
   }
 }
@@ -1286,7 +1342,7 @@ function Desktop({ welcome }) {
         </div>
         <div className="column-center">{!b.viewMode && <Toolbar compact={compact} welcome={welcome} />}</div>
         <div className={cx("column-right", compact && "compact")}>
-          <button type="button" className={cx("share-button", compact && "icon-only")} title={t("Live collaboration...")} aria-label={t("Share")} onClick={() => act("share")}>{compact ? <Icon name="share" /> : t("Share")}</button>
+          <button type="button" className={cx("share-button", compact && "icon-only", b.room && "live")} title={t("Live collaboration...")} aria-label={t("Share")} onClick={() => act("share")}>{compact ? <Icon name="share" /> : t("Share")}</button>
           <LibraryButton />
         </div>
       </div>
@@ -1431,7 +1487,13 @@ export default function App() {
     const onDragOver = (e) => e.preventDefault();
     const onHide = () => b.saveTimer && b.persistNow();
     const onBlur = () => b.keyUp({ key: " " });
-    const onHash = () =>
+    const onHash = () => {
+      const room = parseRoom(location.hash);
+      if (room) {
+        if (room.id === b.room?.id) return;
+        if (!roomsReady) return b.notify("Live rooms aren't switched on yet: they need the address of an online database.");
+        return b.enterRoom(room).catch((error) => b.notify(roomError(error)));
+      }
       fromLink(location.hash).then(
         (drawing) => {
           if (!drawing) return;
@@ -1440,8 +1502,10 @@ export default function App() {
         },
         () => b.notify("That link doesn't contain a drawing we can read."),
       );
+    };
+    const onLeave = (e) => b.room?.unsent && e.preventDefault(); // asks before losing changes that haven't gone out
     onHash();
-    const events = [[window, "resize", onResize], [window, "keydown", onKey], [window, "keyup", onKeyUp], [window, "blur", onBlur], [document, "copy", onCopy], [document, "cut", onCopy], [document, "paste", onPaste], [window, "drop", onDrop], [window, "dragover", onDragOver], [window, "pagehide", onHide], [window, "hashchange", onHash], [system, "change", onSystem]];
+    const events = [[window, "resize", onResize], [window, "keydown", onKey], [window, "keyup", onKeyUp], [window, "blur", onBlur], [document, "copy", onCopy], [document, "cut", onCopy], [document, "paste", onPaste], [window, "drop", onDrop], [window, "dragover", onDragOver], [window, "pagehide", onHide], [window, "beforeunload", onLeave], [window, "hashchange", onHash], [system, "change", onSystem]];
     for (const [target, name, fn] of events) target.addEventListener(name, fn);
     return () => {
       detach();
@@ -1482,6 +1546,8 @@ export default function App() {
       {welcome && <Welcome mobile={mobile} />}
       {mobile ? <Mobile /> : <Desktop welcome={welcome} />}
       {b.viewMode && <button type="button" className="exit-view" onClick={() => b.set({ viewMode: false })}>Exit view mode</button>}
+      {!b.zen && <People />}
+      {b.joining && !b.dialog && <div className="toast" role="status">Joining the room...</div>}
       <Sidebar mobile={mobile} />
       {context && <ContextMenu at={context} onClose={() => setContext(null)} />}
       <Dialogs />

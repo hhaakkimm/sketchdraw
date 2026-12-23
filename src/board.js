@@ -1,6 +1,7 @@
 // Board state and pointer/keyboard behaviour. The interface subscribes and calls methods.
 import rough from "roughjs";
 import * as S from "./scene.js";
+import { Room, randomCode } from "./room.js";
 import { loadPicture, readDrawing, toPng, writeDrawing } from "./files.js";
 
 const STORE = "sketchboard";
@@ -24,6 +25,38 @@ const read = (key, fallback) => {
     return fallback;
   }
 };
+
+const OWN_ROOM = `${STORE}-own-room`;
+
+/** What one edit did: element id -> [before, after]. Undoing it leaves other people's work alone. */
+export function changesBetween(before, after) {
+  const step = new Map();
+  if (before === after) return step;
+  const old = new Map(before.map((el) => [el.id, el]));
+  for (const el of after) {
+    if (old.get(el.id) !== el) step.set(el.id, [old.get(el.id), el]);
+    old.delete(el.id);
+  }
+  for (const [id, el] of old) step.set(id, [el, undefined]);
+  return step;
+}
+
+/** Undo (to = 0) or redo (to = 1) one edit on a drawing that may have changed since. */
+export function travel(els, step, to) {
+  const now = new Map(els.map((el) => [el.id, el]));
+  for (const [id, pair] of step) {
+    const [want, was, current] = [pair[to], pair[1 - to], now.get(id)];
+    if (!want) now.delete(id);
+    else if (!was || current === was) now.set(id, want);
+    else if (current) {
+      // Someone else edited it too: take back only what this edit changed.
+      const next = { ...current };
+      for (const k of Object.keys({ ...want, ...was })) if (want[k] !== was[k]) next[k] = want[k];
+      now.set(id, next);
+    } // otherwise someone removed it, so it stays removed
+  }
+  return [...now.values()].sort(S.byOrder);
+}
 
 export class Board {
   els = [];
@@ -54,17 +87,21 @@ export class Board {
   listeners = new Set();
 
   constructor() {
-    try {
-      const saved = readDrawing(read("drawing", { elements: [] }));
-      this.els = this.saved = saved.elements;
-      this.background = saved.background;
-    } catch {
-      // A damaged save shouldn't stop the app from opening.
-    }
+    const saved = this.readSaved();
+    this.els = this.saved = S.withOrder(saved.elements);
+    this.background = saved.background;
     try {
       this.library = read("library", []).map((items) => readDrawing({ elements: items }).elements).filter((i) => i.length);
     } catch {
       this.library = [];
+    }
+  }
+
+  readSaved() {
+    try {
+      return readDrawing(read("drawing", { elements: [] }));
+    } catch {
+      return { elements: [], background: "#ffffff" }; // a damaged save shouldn't stop the app from opening
     }
   }
 
@@ -75,6 +112,7 @@ export class Board {
     this.version++;
     for (const fn of this.listeners) fn();
     this.requestPaint();
+    this.room?.changed();
   }
 
   store(key, value) {
@@ -114,9 +152,10 @@ export class Board {
   // -------------------------------------------------------------- history
 
   commit(els = this.els) {
-    els = S.rebind(els);
-    if (els !== this.saved) {
-      this.undoStack.push(this.saved);
+    els = S.withOrder(S.rebind(els));
+    const step = changesBetween(this.saved, els);
+    if (step.size) {
+      this.undoStack.push(step);
       if (this.undoStack.length > 200) this.undoStack.shift();
       this.redoStack = [];
     }
@@ -139,19 +178,107 @@ export class Board {
   persistNow = () => {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    this.store("drawing", writeDrawing(this.saved, this.background));
+    // Someone else's room never replaces the drawing kept in this browser.
+    if (!this.guest) this.store("drawing", writeDrawing(this.saved, this.background));
   };
 
   undo() {
     if (!this.undoStack.length) return;
-    this.redoStack.push(this.saved);
-    this.adopt(this.undoStack.pop());
+    const step = this.undoStack.pop();
+    this.redoStack.push(step);
+    this.adopt(travel(this.saved, step, 0));
   }
 
   redo() {
     if (!this.redoStack.length) return;
-    this.undoStack.push(this.saved);
-    this.adopt(this.redoStack.pop());
+    const step = this.redoStack.pop();
+    this.undoStack.push(step);
+    this.adopt(travel(this.saved, step, 1));
+  }
+
+  // -------------------------------------------------------------- live rooms
+
+  /** Create a room from this drawing, or join the one a link points to. */
+  async enterRoom(target) {
+    const create = !target;
+    await this.leaveRoom();
+    const room = new Room(this, target || { id: randomCode(), code: randomCode() });
+    this.set({ joining: true });
+    try {
+      if (!this.prefs.name) this.setPref({ name: `Guest ${100 + Math.floor(Math.random() * 900)}` });
+      const start = await room.open(create);
+      this.endEdit();
+      this.finishLine();
+      this.drag = null;
+      if (create) sessionStorage.setItem(OWN_ROOM, room.id);
+      else {
+        this.persistNow();
+        this.guest = sessionStorage.getItem(OWN_ROOM) !== room.id;
+        this.replace(start);
+        this.zoomToFit();
+      }
+      this.undoStack = [];
+      this.redoStack = [];
+      this.room = room;
+      history.replaceState(null, "", room.link);
+      room.begin(create);
+    } catch (error) {
+      room.close();
+      throw error;
+    } finally {
+      this.set({ joining: false });
+    }
+  }
+
+  /** Leave. A guest gets their own drawing back; whoever started the room keeps the shared one. */
+  async leaveRoom() {
+    const { room, guest } = this;
+    if (!room) return;
+    this.room = null;
+    this.guest = false;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    sessionStorage.removeItem(OWN_ROOM);
+    history.replaceState(null, "", location.pathname + location.search);
+    const closing = room.close();
+    if (guest) this.replace(this.readSaved());
+    else this.persistNow();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.emit();
+    await closing;
+  }
+
+  /** Show another drawing without it counting as an edit. */
+  replace({ elements, background }) {
+    this.background = background;
+    this.sel = new Set();
+    this.editing = null;
+    this.els = this.saved = S.withOrder([...elements].sort(S.byOrder));
+    this.emit();
+  }
+
+  /** Someone else changed (or, when `el` is null, removed) an element. */
+  receive(id, el) {
+    const merge = (els) => {
+      const at = els.findIndex((o) => o.id === id);
+      if (!el) return at < 0 ? els : els.filter((o) => o.id !== id);
+      return (at < 0 ? [...els, el] : els.with(at, el)).sort(S.byOrder);
+    };
+    // Leave alone what's being dragged or typed right now; it wins when it's let go.
+    const find = (els) => els.find((o) => o.id === id);
+    const busy = find(this.els) !== find(this.saved);
+    const same = this.els === this.saved;
+    this.saved = merge(this.saved);
+    if (this.drag?.before) this.drag.before = merge(this.drag.before);
+    if (same) this.els = this.saved;
+    else if (!busy) this.els = merge(this.els);
+    if (!el && !busy) {
+      this.sel = new Set([...this.sel].filter((o) => o !== id));
+      if (this.editing?.id === id) this.editing = null;
+    }
+    this.persist();
+    this.emit();
   }
 
   load({ elements, background }) {
@@ -220,7 +347,7 @@ export class Board {
     const groups = new Map();
     const groupOf = (g) => g && (groups.get(g) || groups.set(g, S.uid()).get(g));
     return els.map((el) => ({
-      ...el, id: ids.get(el.id), x: el.x + dx, y: el.y + dy, seed: S.newSeed(), locked: false, groupId: groupOf(el.groupId),
+      ...el, id: ids.get(el.id), z: undefined, x: el.x + dx, y: el.y + dy, seed: S.newSeed(), locked: false, groupId: groupOf(el.groupId),
       ...(el.type === "arrow" && { startBinding: ids.get(el.startBinding) || null, endBinding: ids.get(el.endBinding) || null }),
     }));
   }
@@ -298,7 +425,7 @@ export class Board {
   growFlowchart(dx, dy) {
     const [from] = this.selected;
     if (this.sel.size !== 1 || !["rectangle", "diamond", "ellipse", "note"].includes(from.type)) return;
-    let node = { ...from, id: S.uid(), seed: S.newSeed(), label: "", groupId: null, x: from.x + dx * (from.width + 100), y: from.y + dy * (from.height + 100) };
+    let node = { ...from, id: S.uid(), z: undefined, seed: S.newSeed(), label: "", groupId: null, x: from.x + dx * (from.width + 100), y: from.y + dy * (from.height + 100) };
     const taken = (n) => this.els.some((el) => !el.points && el.x < n.x + n.width && el.x + el.width > n.x && el.y < n.y + n.height && el.y + el.height > n.y);
     for (let i = 0; i < 50 && taken(node); i++) node = { ...node, x: node.x + Math.abs(dy) * (from.width + 30), y: node.y + Math.abs(dx) * (from.height + 30) };
     const arrow = { ...S.withPoints(this.make("arrow", 0, 0), [S.center(from), S.center(node)]), startBinding: from.id, endBinding: node.id };
@@ -650,6 +777,8 @@ export class Board {
   move = (e) => {
     const [sx, sy] = this.position(e);
     this.pointer = [sx, sy];
+    this.pointed = true;
+    this.room?.moved();
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, [sx, sy]);
     if (this.pinch) return this.movePinch();
     const d = this.drag;
@@ -1332,6 +1461,38 @@ export class Board {
       if (el) { ctx.lineWidth = 3; ctx.strokeStyle = "#ffc034"; trace(frame({ ...S.box(el), angle: el.angle || 0 }, 6)); ctx.stroke(); }
     }
     this.paintLaser(ctx, px);
+    for (const person of this.room?.people.values() || []) this.paintPerson(ctx, px, person, (b) => trace(frame(b, 4)));
+  }
+
+  /** Another person's selection, pointer and name. */
+  paintPerson(ctx, px, { name, color, x, y, sel }, outline) {
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = ctx.fillStyle = color;
+    for (const id of sel) {
+      const el = this.els.find((o) => o.id === id);
+      if (el) { outline({ ...S.box(el), angle: el.angle || 0 }); ctx.stroke(); }
+    }
+    if (x === null || y === null) return;
+    const [cx, cy] = px([x, y]);
+    ctx.beginPath();
+    for (const [dx, dy] of [[0, 0], [4, 14], [7, 8], [14, 6]]) ctx.lineTo(cx + dx, cy + dy);
+    ctx.closePath();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.fill();
+    ctx.font = "600 12px Assistant, sans-serif";
+    const width = ctx.measureText(name).width;
+    ctx.beginPath();
+    ctx.roundRect(cx + 14, cy + 14, width + 12, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, cx + 20, cy + 24.5);
   }
 
   /** Laser strokes shrink away over a second. */

@@ -8,6 +8,7 @@
     "test": "node --test src/scene.test.js"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "perfect-freehand": "^1.2.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

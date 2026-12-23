@@ -23,7 +23,7 @@ function readElement(raw, files) {
   const type = TYPES[raw.type] || raw.type;
   if (!KNOWN.includes(type)) return null;
   const el = {
-    id: typeof raw.id === "string" && raw.id ? raw.id.slice(0, 64) : uid(),
+    id: typeof raw.id === "string" && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : uid(),
     type,
     x: num(raw.x, 0),
     y: num(raw.y, 0),
@@ -45,6 +45,7 @@ function readElement(raw, files) {
     fontFamily: FONTS[raw.fontFamily] ? raw.fontFamily : FONT_CODES[raw.fontFamily] || "hand",
     textAlign: oneOf(raw.textAlign, ["left", "center", "right"], "left"),
     label: text(raw.label || (type === "frame" ? raw.name : "")),
+    ...(raw.z > 0 && { z: num(raw.z, 1) }),
   };
   if (["line", "arrow", "freedraw"].includes(type)) {
     if (!Array.isArray(raw.points)) return null;
@@ -84,9 +85,11 @@ export function readDrawing(data) {
   if (!data || !Array.isArray(data.elements)) throw new Error("not a drawing");
   const labels = new Map();
   const elements = [];
+  const seen = new Set();
   for (const raw of data.elements) {
     const el = readElement(raw, data.files);
-    if (!el) continue;
+    if (!el || seen.has(el.id)) continue;
+    seen.add(el.id);
     if (el.type === "text" && typeof raw.containerId === "string") labels.set(raw.containerId, { el, text: text(raw.originalText || raw.text) });
     else elements.push(el);
   }

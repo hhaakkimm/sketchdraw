@@ -10,6 +10,7 @@ Live collaboration...|Live-Zusammenarbeit...|Colaboración en vivo...|Collaborat
 Command palette|Befehlspalette|Paleta de comandos|Palette de commandes
 Find on canvas|Auf der Leinwand suchen|Buscar en el lienzo|Rechercher sur le canevas
 Help|Hilfe|Ayuda|Aide
+You|Du|Tú|Toi
 Reset the canvas|Leinwand zurücksetzen|Reiniciar el lienzo|Réinitialiser le canevas
 Source code|Quellcode|Código fuente|Code source
 Follow us|Folge uns|Síguenos|Suivez-nous

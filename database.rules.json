@@ -1,0 +1,35 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "$room.length === 22",
+        "created": {
+          ".write": "$room.length === 22 && !data.exists()",
+          ".validate": "newData.val() === now"
+        },
+        "background": {
+          ".write": "data.parent().child('created').exists()",
+          ".validate": "newData.isString() && newData.val().length < 500"
+        },
+        "els": {
+          "$id": {
+            ".write": "data.parent().parent().child('created').exists()",
+            ".validate": "newData.isString() && newData.val().length < 4000000"
+          }
+        },
+        "files": {
+          "$hash": {
+            ".write": "data.parent().parent().child('created').exists()",
+            ".validate": "$hash.length === 43 && newData.isString() && newData.val().length < 10000000"
+          }
+        },
+        "people": {
+          "$person": {
+            ".write": "data.parent().parent().child('created').exists()",
+            ".validate": "newData.isString() && newData.val().length < 6000"
+          }
+        }
+      }
+    }
+  }
+}

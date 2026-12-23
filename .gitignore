@@ -1,0 +1,10 @@
+# Recreated by "npm install" and "npm run build"
+node_modules/
+dist/
+
+# Private settings. `.env` itself is kept: it only holds the public database address, and the build needs it.
+*.local
+
+# Logs and system files
+*.log
+.DS_Store

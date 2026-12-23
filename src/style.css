@@ -375,6 +375,23 @@ button.item:active { box-shadow: 0 0 0 1px var(--brand-active); }
 .share h2 { margin: 0; color: var(--primary); font-size: 1.3125rem; font-weight: 700; line-height: 1.3; }
 .share[open] { display: flex; flex-direction: column; gap: 1.5rem; }
 .share-text { font-size: 0.875rem; line-height: 1.5; }
+.share-field { display: flex; flex-direction: column; gap: 0.5rem; text-align: left; font-size: 0.875rem; font-weight: 600; }
+.share-field .field { height: 3rem; font-weight: 400; }
+.share-link { display: flex; gap: 0.75rem; }
+.share-link .big-button { flex: none; }
+.share-people { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1rem; font-size: 0.875rem; }
+.share-people > span { display: flex; align-items: center; gap: 0.375rem; }
+.share .share-or:empty { margin: 0; }
+.big-button:disabled { opacity: 0.6; cursor: default; }
+.big-button.leave { background: none; border-color: var(--danger); color: var(--danger); }
+.share-button.live, .share-button.live:hover { border-color: #0a7d5a; background: #0a7d5a; color: #fff; }
+.people { position: absolute; z-index: 5; top: calc(var(--edge) + 48px); right: var(--edge); display: flex; padding: 0; border: 0; border-radius: 1rem; background: none; }
+.mobile .people { top: calc(var(--edge) + 40px); }
+.avatar { flex: none; display: grid; place-items: center; box-sizing: border-box; min-width: 1.75rem; height: 1.75rem; padding: 0 0.375rem; border: 2px solid var(--island); border-radius: 0.875rem; color: #fff; font-size: 0.75rem; font-weight: 700; }
+.people .avatar + .avatar { margin-left: -4px; }
+.avatar.me { background: var(--primary); color: var(--surface-lowest); }
+.avatar.more { background: var(--surface-low); color: var(--on-surface); }
+.app:has(.people) .stats { top: 92px; }
 .share-text p { margin: 0 0 1em; }
 .big-button { display: flex; justify-content: center; align-items: center; align-self: center; gap: 0.75rem; min-height: 3rem; padding: 0.5rem 1.5rem; border: 1px solid transparent; border-radius: 0.5rem; background: var(--primary); color: var(--surface-lowest); font-size: 0.875rem; font-weight: 600; letter-spacing: 0.4px; }
 .big-button:hover { background: var(--brand-hover); }

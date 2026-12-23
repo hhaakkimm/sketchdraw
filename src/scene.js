@@ -187,6 +187,31 @@ export function rescale(el, from, to) {
 
 // ---------------------------------------------------------------- arrows that stick to shapes
 
+/** Front-to-back order. `z` is a number between its neighbours', so moving one element changes only that one. */
+export const byOrder = (a, b) => {
+  const [za, zb] = [a.z ?? Infinity, b.z ?? Infinity];
+  return za === zb ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : za - zb;
+};
+
+/** Give elements whose place in the list doesn't match their `z` a new one. */
+export function withOrder(els) {
+  let prev = null;
+  let changed = false;
+  const fits = (el) => el.z !== undefined && (!prev || byOrder(prev, el) < 0);
+  const out = els.map((el, i) => {
+    const next = els[i + 1];
+    const nextFits = next && fits(next);
+    if (!fits(el) || (nextFits && byOrder(next, el) < 0)) {
+      const low = prev ? prev.z : 0;
+      const middle = nextFits ? (low + next.z) / 2 : 0;
+      changed = true;
+      el = { ...el, z: middle > low && middle < next.z ? middle : low + 1 };
+    }
+    return (prev = el);
+  });
+  return changed ? out : els;
+}
+
 export function bindTarget(els, x, y, exceptId) {
   for (let i = els.length - 1; i >= 0; i--) {
     const el = els[i];
