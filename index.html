@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sketchboard Whiteboard</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+    <meta name="description" content="A virtual whiteboard for sketching diagrams that have a hand-drawn feel to them." />
+    <meta name="theme-color" content="#121212" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/Excalifont-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/Assistant-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <script>
+      // Paint the dark background before the app loads, so it never flashes white.
+      try {
+        const saved = localStorage.getItem("sketchboard-theme");
+        const system = matchMedia("(prefers-color-scheme: dark)").matches;
+        if (saved === "dark" || (saved === "system" && system)) document.documentElement.classList.add("dark");
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <header><h1 class="visually-hidden">Sketchboard</h1></header>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
